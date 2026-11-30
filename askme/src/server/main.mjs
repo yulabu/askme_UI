@@ -8,6 +8,7 @@ import {
   McpError,
   ReadResourceRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -17,6 +18,7 @@ const CARD_MIME = "text/html;profile=mcp-app";
 const TOOL_NAME = "askme_form";
 const MAX_QUESTIONS = 30;
 const MAX_OPTIONS = 12;
+const MAX_TRACKED_TURNS = 200;
 const TYPES = new Set(["single", "multi", "text", "textarea"]);
 const RESERVED_QUESTION_IDS = new Set(["__proto__", "constructor", "prototype"]);
 const OTHER_VALUE = "__other__";
@@ -75,6 +77,7 @@ const tool = {
     "Render an interactive form inline in the conversation when you need the user to answer questions. " +
     "This is a UI layer: it renders the questions you provide and does not decide which questions to ask or how many. " +
     "Prefer this over the built-in AskUserQuestion tool when you have questions to ask: it supports up to 30 questions, single-choice, multi-choice, short text and long text in one submission, with recommended answers. " +
+    "Call this tool at most once per turn for the same form; a duplicate call for the same form in the same turn returns an error and does not render a second card. " +
     "Call this tool as the last action of your turn, then end your turn and wait. The user's submission will arrive as a new user message starting with \"表单回答 ·\" and start the next turn.",
   inputSchema,
   annotations: {
@@ -99,6 +102,39 @@ function isPlainObject(value) {
 
 function asString(value) {
   return typeof value === "string" ? value : undefined;
+}
+
+const seenFormsByTurn = new Map();
+
+function requestTurnKey(request) {
+  const meta = isPlainObject(request.params._meta) ? request.params._meta : {};
+  const nested = isPlainObject(meta["com.zcode/request-context"])
+    ? meta["com.zcode/request-context"]
+    : {};
+  const turnId = asString(meta.turn_id) || asString(nested.turn_id);
+  if (!turnId) return null;
+  const sessionId = asString(meta.session_id) || asString(nested.session_id) || "";
+  return `${sessionId}\u0000${turnId}`;
+}
+
+function formSignature(form) {
+  return createHash("sha256").update(JSON.stringify(form)).digest("hex");
+}
+
+function isDuplicateFormInTurn(request, signature) {
+  const key = requestTurnKey(request);
+  if (!key) return false;
+  let signatures = seenFormsByTurn.get(key);
+  if (!signatures) {
+    signatures = new Set();
+    seenFormsByTurn.set(key, signatures);
+    if (seenFormsByTurn.size > MAX_TRACKED_TURNS) {
+      seenFormsByTurn.delete(seenFormsByTurn.keys().next().value);
+    }
+  }
+  if (signatures.has(signature)) return true;
+  signatures.add(signature);
+  return false;
 }
 
 function validateForm(input) {
@@ -358,11 +394,28 @@ async function main() {
       };
     }
 
+    const signature = formSignature(result.normalized);
+    if (isDuplicateFormInTurn(request, signature)) {
+      return {
+        isError: true,
+        content: [
+          {
+            type: "text",
+            text:
+              "重复表单已忽略：这张表单在本回合已经显示过，请使用上面那张。不要再次发送同一张表单；" +
+              "如果用户说表单没加载，等他下一条消息（新回合）再重发。",
+          },
+        ],
+        structuredContent: { duplicate: true },
+      };
+    }
+
     const count = result.normalized.questions.length;
     let text =
       `Form displayed with ${count} question${count === 1 ? "" : "s"}. ` +
       "End your turn now and wait for the user's submission. " +
-      "If the user reports that the form is not visible, re-ask the same questions in plain text.";
+      "Do not repeat this form in this turn. " +
+      "If the user reports that the form did not load, wait for their next message and call askme_form again in that new turn.";
     if (result.notes.length > 0) {
       text += `\n\nNotes:\n- ${result.notes.join("\n- ")}`;
     }

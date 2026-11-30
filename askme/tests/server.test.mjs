@@ -78,6 +78,7 @@ test("tools/list exposes one model-visible inline tool with a valid schema", asy
   assert.match(tool.description, /UI layer/i);
   assert.match(tool.description, /does not decide/i);
   assert.match(tool.description, /up to 30/i);
+  assert.match(tool.description, /at most once per turn/i);
   assert.doesNotMatch(tool.description, /entire frontier|4-5|do not shrink/i);
   assert.equal(tool._meta?.ui?.resourceUri, CARD_URI);
   assert.equal(tool._meta?.ui?.preferredDisplayMode, "inline");
@@ -119,9 +120,60 @@ test("tools/call accepts a valid form and tells the model to end its turn", asyn
   assert.equal(result.content[0].type, "text");
   assert.match(result.content[0].text, /Form displayed with 3 questions/i);
   assert.match(result.content[0].text, /end your turn/i);
-  assert.match(result.content[0].text, /plain text/i);
+  assert.match(result.content[0].text, /do not repeat this form/i);
+  assert.match(result.content[0].text, /new turn/i);
   assert.equal(result.structuredContent.form.title, validForm.title);
   assert.equal(result.structuredContent.form.questions.length, 3);
+});
+
+test("tools/call ignores an identical form repeated in the same turn", async () => {
+  const meta = { session_id: "sess_dedupe", turn_id: "turn_dedupe_same" };
+  const first = await client.callTool({ name: "askme_form", arguments: validForm, _meta: meta });
+  assert.notEqual(first.isError, true);
+
+  const second = await client.callTool({ name: "askme_form", arguments: validForm, _meta: meta });
+  assert.equal(second.isError, true);
+  assert.match(second.content[0].text, /重复表单已忽略/);
+  assert.match(second.content[0].text, /不要再次发送同一张表单/);
+  assert.equal(second.structuredContent?.form, undefined);
+});
+
+test("tools/call allows a different form in the same turn and the same form in a new turn", async () => {
+  const meta = { session_id: "sess_dedupe", turn_id: "turn_dedupe_scope" };
+  const first = await client.callTool({ name: "askme_form", arguments: validForm, _meta: meta });
+  assert.notEqual(first.isError, true);
+
+  const changedForm = { ...validForm, title: validForm.title + "（补充）" };
+  const different = await client.callTool({ name: "askme_form", arguments: changedForm, _meta: meta });
+  assert.notEqual(different.isError, true);
+
+  const nextTurn = await client.callTool({
+    name: "askme_form",
+    arguments: validForm,
+    _meta: { session_id: "sess_dedupe", turn_id: "turn_dedupe_next" },
+  });
+  assert.notEqual(nextTurn.isError, true);
+});
+
+test("tools/call does not deduplicate when the host sends no turn id", async () => {
+  const first = await client.callTool({ name: "askme_form", arguments: validForm });
+  assert.notEqual(first.isError, true);
+  const second = await client.callTool({ name: "askme_form", arguments: validForm });
+  assert.notEqual(second.isError, true);
+});
+
+test("tools/call reads the turn id from the nested ZCode request context", async () => {
+  const meta = {
+    "com.zcode/request-context": {
+      session_id: "sess_nested",
+      turn_id: "turn_nested",
+    },
+  };
+  const first = await client.callTool({ name: "askme_form", arguments: validForm, _meta: meta });
+  assert.notEqual(first.isError, true);
+  const second = await client.callTool({ name: "askme_form", arguments: validForm, _meta: meta });
+  assert.equal(second.isError, true);
+  assert.match(second.content[0].text, /重复表单已忽略/);
 });
 
 test("tools/call rejects more than 30 questions and asks the model to split", async () => {

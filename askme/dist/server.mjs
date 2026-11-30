@@ -17040,6 +17040,7 @@ var StdioServerTransport = class {
 };
 
 // askme/src/server/main.mjs
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -17048,6 +17049,7 @@ var CARD_MIME = "text/html;profile=mcp-app";
 var TOOL_NAME = "askme_form";
 var MAX_QUESTIONS = 30;
 var MAX_OPTIONS = 12;
+var MAX_TRACKED_TURNS = 200;
 var TYPES = /* @__PURE__ */ new Set(["single", "multi", "text", "textarea"]);
 var RESERVED_QUESTION_IDS = /* @__PURE__ */ new Set(["__proto__", "constructor", "prototype"]);
 var OTHER_VALUE = "__other__";
@@ -17099,7 +17101,7 @@ var inputSchema = {
 var tool = {
   name: TOOL_NAME,
   title: "Ask the user with an inline form",
-  description: `Render an interactive form inline in the conversation when you need the user to answer questions. This is a UI layer: it renders the questions you provide and does not decide which questions to ask or how many. Prefer this over the built-in AskUserQuestion tool when you have questions to ask: it supports up to 30 questions, single-choice, multi-choice, short text and long text in one submission, with recommended answers. Call this tool as the last action of your turn, then end your turn and wait. The user's submission will arrive as a new user message starting with "\u8868\u5355\u56DE\u7B54 \xB7" and start the next turn.`,
+  description: `Render an interactive form inline in the conversation when you need the user to answer questions. This is a UI layer: it renders the questions you provide and does not decide which questions to ask or how many. Prefer this over the built-in AskUserQuestion tool when you have questions to ask: it supports up to 30 questions, single-choice, multi-choice, short text and long text in one submission, with recommended answers. Call this tool at most once per turn for the same form; a duplicate call for the same form in the same turn returns an error and does not render a second card. Call this tool as the last action of your turn, then end your turn and wait. The user's submission will arrive as a new user message starting with "\u8868\u5355\u56DE\u7B54 \xB7" and start the next turn.`,
   inputSchema,
   annotations: {
     readOnlyHint: true,
@@ -17121,6 +17123,33 @@ function isPlainObject3(value) {
 }
 function asString(value) {
   return typeof value === "string" ? value : void 0;
+}
+var seenFormsByTurn = /* @__PURE__ */ new Map();
+function requestTurnKey(request) {
+  const meta2 = isPlainObject3(request.params._meta) ? request.params._meta : {};
+  const nested = isPlainObject3(meta2["com.zcode/request-context"]) ? meta2["com.zcode/request-context"] : {};
+  const turnId = asString(meta2.turn_id) || asString(nested.turn_id);
+  if (!turnId) return null;
+  const sessionId = asString(meta2.session_id) || asString(nested.session_id) || "";
+  return `${sessionId}\0${turnId}`;
+}
+function formSignature(form) {
+  return createHash("sha256").update(JSON.stringify(form)).digest("hex");
+}
+function isDuplicateFormInTurn(request, signature) {
+  const key = requestTurnKey(request);
+  if (!key) return false;
+  let signatures = seenFormsByTurn.get(key);
+  if (!signatures) {
+    signatures = /* @__PURE__ */ new Set();
+    seenFormsByTurn.set(key, signatures);
+    if (seenFormsByTurn.size > MAX_TRACKED_TURNS) {
+      seenFormsByTurn.delete(seenFormsByTurn.keys().next().value);
+    }
+  }
+  if (signatures.has(signature)) return true;
+  signatures.add(signature);
+  return false;
 }
 function validateForm(input) {
   const errors = [];
@@ -17345,8 +17374,21 @@ async function main() {
         }
       };
     }
+    const signature = formSignature(result.normalized);
+    if (isDuplicateFormInTurn(request, signature)) {
+      return {
+        isError: true,
+        content: [
+          {
+            type: "text",
+            text: "\u91CD\u590D\u8868\u5355\u5DF2\u5FFD\u7565\uFF1A\u8FD9\u5F20\u8868\u5355\u5728\u672C\u56DE\u5408\u5DF2\u7ECF\u663E\u793A\u8FC7\uFF0C\u8BF7\u4F7F\u7528\u4E0A\u9762\u90A3\u5F20\u3002\u4E0D\u8981\u518D\u6B21\u53D1\u9001\u540C\u4E00\u5F20\u8868\u5355\uFF1B\u5982\u679C\u7528\u6237\u8BF4\u8868\u5355\u6CA1\u52A0\u8F7D\uFF0C\u7B49\u4ED6\u4E0B\u4E00\u6761\u6D88\u606F\uFF08\u65B0\u56DE\u5408\uFF09\u518D\u91CD\u53D1\u3002"
+          }
+        ],
+        structuredContent: { duplicate: true }
+      };
+    }
     const count = result.normalized.questions.length;
-    let text = `Form displayed with ${count} question${count === 1 ? "" : "s"}. End your turn now and wait for the user's submission. If the user reports that the form is not visible, re-ask the same questions in plain text.`;
+    let text = `Form displayed with ${count} question${count === 1 ? "" : "s"}. End your turn now and wait for the user's submission. Do not repeat this form in this turn. If the user reports that the form did not load, wait for their next message and call askme_form again in that new turn.`;
     if (result.notes.length > 0) {
       text += `
 

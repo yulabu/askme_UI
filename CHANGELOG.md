@@ -3,6 +3,19 @@
 All notable changes to this project are recorded here. Versions follow the plugin
 manifest version in `askme/.zcode-plugin/plugin.json`.
 
+## 0.3.3 — 2026-11-30 — same-turn duplicate form suppression
+
+- The server reads the host's `turn_id` from the tool-call metadata and remembers
+  which form signatures were already shown in that turn.
+- An identical `askme_form` call in the same turn now returns `isError` without
+  `structuredContent.form`, so the host does not mount a second card. Different
+  forms, new turns, and calls without a `turn_id` are still allowed.
+- The success result and the plugin skill now tell the model not to repeat the
+  form in the same turn. If the user reports that the form did not load, the
+  model re-asks in the next turn instead of falling back to plain text.
+- Server tests: 16 (same-turn duplicate, new-turn and different-form allow,
+  missing turn id, nested request context); UI tests: 24.
+
 ## 0.3.2 — 2026-11-27 — UI-only, third-party grilling restored
 
 - Reverted the third-party `grilling` skill to its original content; askme no

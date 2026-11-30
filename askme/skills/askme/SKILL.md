@@ -19,6 +19,7 @@ When `askme_form` is available, use it for every clarification round instead of 
 - The example below shows the shape, not a target question count.
 - Put your prose and analysis in a normal message before the tool call. The form carries only the title, description, and questions.
 - Call `askme_form` as the **last action** of your turn, then end your turn. Do not answer your own questions or guess the user's answers.
+- Call `askme_form` at most once per turn for the same form. Repeating the same form in the same turn returns an error and does not render a second card. If the user reports that the form did not load, wait for their next message (a new turn) and call again with the same questions; do not fall back to plain text unless it fails a second time.
 - Types:
   - `single`: one choice; 2-12 options.
   - `multi`: several choices; 2-12 options.
@@ -83,5 +84,5 @@ When `askme_form` is available, use it for every clarification round instead of 
 ## Failure handling
 
 - If `askme_form` returns `isError: true`, fix the schema and retry. Do not invent a form.
-- If the user reports that the form did not render, re-ask the same questions in plain text.
+- If the user reports that the form did not render, call `askme_form` again with the same questions in the next turn. The new turn resets duplicate suppression. Use plain text only if the form fails again.
 - If submission fails because the session is busy, read-only, or the user cancelled the host confirmation, the card stays editable and shows the error; ask the user to retry.
