@@ -1,3 +1,5 @@
+// askme MCP 服务端：提供表单工具并返回卡片资源。
+// 负责把 agent 发来的问题交给 ZCode 显示，并把表单页面提供给宿主。
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import {
@@ -15,6 +17,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const CARD_URI = "ui://askme/card.html";
 const CARD_MIME = "text/html;profile=mcp-app";
+const CARD_RESOURCE_META = { ui: { backgroundRetention: true } };
 const TOOL_NAME = "askme_form";
 const MAX_QUESTIONS = 30;
 const MAX_OPTIONS = 12;
@@ -355,6 +358,7 @@ async function main() {
         name: "Ask Me form",
         description: "Inline interactive question form",
         mimeType: CARD_MIME,
+        _meta: CARD_RESOURCE_META,
       },
     ],
   }));
@@ -365,7 +369,7 @@ async function main() {
     }
     const html = await readFile(cardPath, "utf8");
     return {
-      contents: [{ uri: CARD_URI, mimeType: CARD_MIME, text: html }],
+      contents: [{ uri: CARD_URI, mimeType: CARD_MIME, text: html, _meta: CARD_RESOURCE_META }],
     };
   });
 

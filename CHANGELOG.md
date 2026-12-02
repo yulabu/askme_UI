@@ -3,6 +3,14 @@
 All notable changes to this project are recorded here. Versions follow the plugin
 manifest version in `askme/.zcode-plugin/plugin.json`.
 
+## 0.3.4 — 2026-12-02 — retained inline card
+
+- The card resource now sets `_meta.ui.backgroundRetention: true` on both
+  `resources/list` and `resources/read`. ZCode keeps the inline sandbox parked
+  when the comment feature or a session/view switch hides it, so returning to
+  the form reuses the live card instead of rebuilding it behind a loading page.
+- Added a server test for the resource metadata; 17 server + 24 UI tests.
+
 ## 0.3.3 — 2026-11-30 — same-turn duplicate form suppression
 
 - The server reads the host's `turn_id` from the tool-call metadata and remembers

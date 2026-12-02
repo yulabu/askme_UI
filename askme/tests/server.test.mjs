@@ -1,3 +1,5 @@
+// askme MCP 协议测试。
+// 用真实 MCP 客户端验证工具、资源、校验和同回合去重。
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -112,6 +114,15 @@ test("resources/read returns self-contained HTML as text", async () => {
   assert.doesNotMatch(content.text, /https?:\/\//, "card must not reference external resources");
   assert.doesNotMatch(content.text, /\beval\s*\(/, "card must not call eval");
   assert.doesNotMatch(content.text, /\bnew Function\b/, "card must not build functions from strings");
+});
+
+test("card resource asks the host to retain the inline sandbox", async () => {
+  const { resources } = await client.listResources();
+  const card = resources.find((resource) => resource.uri === CARD_URI);
+  assert.equal(card._meta?.ui?.backgroundRetention, true);
+
+  const { contents } = await client.readResource({ uri: CARD_URI });
+  assert.equal(contents[0]._meta?.ui?.backgroundRetention, true);
 });
 
 test("tools/call accepts a valid form and tells the model to end its turn", async () => {

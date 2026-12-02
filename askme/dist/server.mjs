@@ -17046,6 +17046,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 var CARD_URI = "ui://askme/card.html";
 var CARD_MIME = "text/html;profile=mcp-app";
+var CARD_RESOURCE_META = { ui: { backgroundRetention: true } };
 var TOOL_NAME = "askme_form";
 var MAX_QUESTIONS = 30;
 var MAX_OPTIONS = 12;
@@ -17337,7 +17338,8 @@ async function main() {
         uri: CARD_URI,
         name: "Ask Me form",
         description: "Inline interactive question form",
-        mimeType: CARD_MIME
+        mimeType: CARD_MIME,
+        _meta: CARD_RESOURCE_META
       }
     ]
   }));
@@ -17347,7 +17349,7 @@ async function main() {
     }
     const html = await readFile(cardPath, "utf8");
     return {
-      contents: [{ uri: CARD_URI, mimeType: CARD_MIME, text: html }]
+      contents: [{ uri: CARD_URI, mimeType: CARD_MIME, text: html, _meta: CARD_RESOURCE_META }]
     };
   });
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
