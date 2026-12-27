@@ -1,6 +1,6 @@
 # askme — 内联交互表单提问插件
 
-状态：Implemented v0.3.5（纯 UI 层，用户消息模式，同回合重复表单拦截，页面保留，字段说明更明确）
+状态：Implemented v0.3.6（纯 UI 层，用户消息模式，同回合重复表单拦截，隐藏页面由宿主回收，字段说明更明确）
 版本：0.1
 日期：2026-11-24
 
@@ -92,7 +92,7 @@ ZCode 内置的 `AskUserQuestion` 是宿主驱动的单次提问 UI，无法承�
 49. As the ZCode user, I want a README with install, development, and test steps, so that I can maintain the plugin later.
 50. As the ZCode user, I want versioned installs and updates, so that I can tell which build is running.
 51. As the ZCode user, I want identical form calls within one turn to be suppressed, so that I never see two copies of the same questions, while a new turn after my feedback can still show the form again.
-52. As the ZCode user, I want an already loaded form to survive the comment feature and view switches without flashing back to a loading page, so that my draft stays usable.
+52. As the ZCode user, I want hidden or submitted form pages to be reclaimed by the host, so that a session with many forms does not keep dozens of background webviews alive and slow down.
 53. As the ZCode user, I want a single-choice question without options or an identical invalid call repeated in the same turn to be rejected with a clear fix hint, so that the agent can correct the form instead of looping.
 
 ## Implementation Decisions
@@ -108,7 +108,7 @@ ZCode 内置的 `AskUserQuestion` 是宿主驱动的单次提问 UI，无法承�
 
 - 工具通过 `_meta.ui.resourceUri` 指向 HTML 资源，并设置 `preferredDisplayMode: "inline"` 与 `showInline: true`，确保卡片出现在消息流。
 - 工具对模型可见（`visibility: ["model"]`）；不需要 app-only 工具。
-- 卡片资源在 `resources/list` 和 `resources/read` 的 `_meta.ui` 中声明 `backgroundRetention: true`；宿主在注释功能或切换会话时保留已加载页面，回来直接复用，不重建加载页。
+- 卡片资源不声明 `backgroundRetention`；隐藏或提交后的页面由宿主回收，重新显示时从 widget state 恢复草稿或已提交状态（可能短暂显示宿主的加载提示）。
 - HTML 资源 MIME 为 `text/html;profile=mcp-app`，必须以 `text` 返回，不能是 blob；单次读取总量不超过宿主 8 MiB 限制。
 - 卡片优先从 `window.zcode.toolInput` 读取表单 schema；若该通知晚到或缺失，回退到 `toolOutput.form`（服务端返回的 `structuredContent`）；答案不经过 server 中继。server 只在内存里保留当前回合已展示的表单签名和已拒绝的无效调用签名用于去重，不保存答案，不跨回合持久化。
 
@@ -266,7 +266,7 @@ type Option = {
 - `tools/list` 只暴露 `askme_form`，描述包含「UI layer」「does not decide」「up to 30」「at most once per turn」，且不包含整批/4-5/别缩等提问策略；schema 写明选项必填、推荐标记和 placeholder 用途，不暴露 `suggestion` 字段；`_meta.ui.resourceUri` 正确。
 - `resources/list` 包含卡片资源，MIME 为 `text/html;profile=mcp-app`。
 - `resources/read` 返回 HTML 文本（非 blob），大小在限制内，内容包含卡片脚本。
-- 卡片资源在 `resources/list` 和 `resources/read` 的 `_meta.ui.backgroundRetention` 为 `true`。
+- 卡片资源在 `resources/list` 和 `resources/read` 中不声明 `_meta.ui.backgroundRetention`（避免宿主保留后台网页进程）。
 - `tools/call` 合法 schema 返回成功结果、内联渲染元数据及 `structuredContent.form`。
 - 同一 `turn_id` 内重复相同表单返回 `isError` 且不含 `structuredContent.form`；不同表单、不同 `turn_id`、无 `turn_id` 均放行；嵌套 `com.zcode/request-context` 也能读到 `turn_id`。
 - 工具带 `readOnlyHint: true` 注解（不修改工作区），不影响交互语义。
@@ -294,7 +294,7 @@ type Option = {
 - 宿主若弹出确认框，取消后表单仍可编辑；确认后消息正确发送。
 - 同一回合内模型重复调用同一张表单时，第二张不出现，只看到一张表单和一条重复调用错误。
 - 用户说表单没加载后，在新回合重发可以正常出表单。
-- 打开注释功能或切换会话再回来，已加载的表单不闪加载页，草稿仍在。
+- 切换视图或从注释返回后，被宿主回收的卡片能短暂加载并从草稿或已提交状态恢复；多个已提交表单不会长期占用后台进程。
 - `/grill-me` 在插件启用时出表单，禁用时保持纯文本。
 - 30 题表单在窄窗口、深色模式下可读且无内部滚动。
 
@@ -334,6 +334,7 @@ type Option = {
 - Skill frontmatter 允许 `name`、`description`、`when_to_use`、`license`、`metadata`；`description` 对插件 skill 必填；隐式调用恒允许，没有关闭开关。
 
 - 实机 0.1.0 已验证：不声明 `ui.surfaces` 时内联卡片能渲染；暴露的问题是 tool input 通知晚于卡片启动，0.1.1 通过「先订阅 + `toolOutput.form` 兜底 + 5 秒超时」修复。
+- 宿主的内联卡片每个都是独立 webview 进程（常驻时约 85–110 MB）；声明 `backgroundRetention: true` 后宿主会保留隐藏/已提交页面，并在可见性变化时反复切换后台执行、申请截图活动租约；实测单个表单 5 分钟内触发 31,491 次切换，主界面渲染进程 CPU 约 43%。因此卡片资源必须保持不声明该标记。
 
 ### 待验证事项
 
@@ -347,6 +348,7 @@ type Option = {
 - **无官方文档**：以构建产物 + 实机验证为准，预留 1–2 轮修正。
 - **gesture 确认框**：宿主每次都会弹可编辑确认框；这是用户消息语义的代价，不是缺陷。取消不丢答案；无弹窗需求改用 tag `v0.2.2-tool-result`。
 - **widget 复用**：卡片以 `toolInput` 为主、`toolOutput.form` 兜底，form id 隔离草稿；必要时改用独立 surface。
+- **页面回收与加载提示**：不声明 `backgroundRetention` 后隐藏页面会被宿主回收，重新显示时可能短暂加载；状态从 widget state 恢复，性能优先于消除加载闪烁。
 - **内置工具竞争**：工具描述 + 插件 skill + grilling 委托；不写全局 AGENTS；接受偶发降级。需要更强时由用户自行加全局偏好或评估 `PermissionRequest` hook。
 - **安装/更新摩擦**：本地市场 + 版本号递增；README 记录步骤。
 

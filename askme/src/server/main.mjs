@@ -17,7 +17,6 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const CARD_URI = "ui://askme/card.html";
 const CARD_MIME = "text/html;profile=mcp-app";
-const CARD_RESOURCE_META = { ui: { backgroundRetention: true } };
 const TOOL_NAME = "askme_form";
 const MAX_QUESTIONS = 30;
 const MAX_OPTIONS = 12;
@@ -419,7 +418,6 @@ async function main() {
         name: "Ask Me form",
         description: "Inline interactive question form",
         mimeType: CARD_MIME,
-        _meta: CARD_RESOURCE_META,
       },
     ],
   }));
@@ -430,7 +428,7 @@ async function main() {
     }
     const html = await readFile(cardPath, "utf8");
     return {
-      contents: [{ uri: CARD_URI, mimeType: CARD_MIME, text: html, _meta: CARD_RESOURCE_META }],
+      contents: [{ uri: CARD_URI, mimeType: CARD_MIME, text: html }],
     };
   });
 

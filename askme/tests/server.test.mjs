@@ -123,13 +123,13 @@ test("resources/read returns self-contained HTML as text", async () => {
   assert.doesNotMatch(content.text, /\bnew Function\b/, "card must not build functions from strings");
 });
 
-test("card resource asks the host to retain the inline sandbox", async () => {
+test("card resource does not request background retention", async () => {
   const { resources } = await client.listResources();
   const card = resources.find((resource) => resource.uri === CARD_URI);
-  assert.equal(card._meta?.ui?.backgroundRetention, true);
+  assert.notEqual(card._meta?.ui?.backgroundRetention, true);
 
   const { contents } = await client.readResource({ uri: CARD_URI });
-  assert.equal(contents[0]._meta?.ui?.backgroundRetention, true);
+  assert.notEqual(contents[0]._meta?.ui?.backgroundRetention, true);
 });
 
 test("tools/call accepts a valid form and tells the model to end its turn", async () => {

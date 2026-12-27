@@ -3,6 +3,20 @@
 All notable changes to this project are recorded here. Versions follow the plugin
 manifest version in `askme/.zcode-plugin/plugin.json`.
 
+## 0.3.6 — 2026-12-28 — stop retaining hidden form pages
+
+- Removed `_meta.ui.backgroundRetention: true` from the card resource. The host
+  kept every hidden or submitted inline form page alive as its own webview
+  renderer process (~85-110 MB each), and repeated visibility changes made it
+  toggle background execution, acquire the screenshot-activity lease, and pump
+  captures; one session logged 31,491 toggles in five minutes and held the main
+  renderer near 43% CPU.
+- Hidden cards are now suspended and reclaimed by the host like ordinary inline
+  pages. Draft and submitted state still restore from widget state when the card
+  is shown again; returning after a recycle can briefly show the loading label.
+- Replaced the retention metadata test with a guard that the card never requests
+  background retention; 18 server + 24 UI tests.
+
 ## 0.3.5 — 2026-12-27 — clearer tool schema, options required for choices
 
 - The tool schema now documents every field and states that `single` and `multi`
