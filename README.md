@@ -4,7 +4,7 @@ ZCode 的内联交互表单插件：agent 需要向你提问时，在对话消�
 
 为 `grill-me` / `grilling` 这类访谈式澄清流程设计，也适用于任何需要 agent 主动提问的场景。
 
-- 版本：`0.3.4`（用户消息模式）
+- 版本：`0.3.5`（用户消息模式）
 - 协议：MIT
 - 仓库：https://github.com/yulabu/askme_UI
 - 状态：个人自用，功能冻结；不做公开市场发布
@@ -19,7 +19,8 @@ askme 把这些内容变成一张内联表单：agent 输出完问题后，卡�
 
 - 一张表单合并 1–30 个问题，一次提交
 - 纯 UI 层：渲染 agent 已经决定要问的整批问题，最多 30 题；不决定问什么、问多少
-- 同一回合内重复调用同一张表单会被拦截，不会出现第二张；新回合自动放行
+- 工具字段说明清晰：single/multi 必须带 options，文本提示统一走 placeholder
+- 同一回合内重复调用同一张表单会被拦截，不会出现第二张；新回合自动放行；重复发送完全相同的无效调用也会被拦下
 - 使用注释功能或切换会话时，已加载的表单页面会在后台保留，回来直接复用，不闪加载页
 - 四种控件：单选、多选、短文本、长文本
 - 单选/多选支持「其他」自定义输入
@@ -50,13 +51,13 @@ agent 输出本轮正文
 1. **工具立即返回**。ZCode 只有在工具调用返回后才加载内联卡片；如果 `askme_form` 自己阻塞等提交，会卡在「正在加载插件界面」。所以表单渲染和等待回答必须是分开的。
 2. **提交走用户消息**。`sendFollowUpMessage` 会把答案作为一条真正的用户消息插回主会话，这正是 grill-me 需要的「回答完再继续」节奏。
 
-另外，宿主会在工具调用里带 `turn_id`。同一回合内重复调用同一张表单会返回错误结果，不挂第二张卡片；用户下一条消息开启新回合，重复标记自动失效。所以如果用户说表单没加载，agent 在新回合重发不会被挡住。卡片资源同时声明了 `backgroundRetention`，使用注释功能或切换会话时宿主会保留已加载的页面，回来直接复用，不再重建加载页。
+另外，宿主会在工具调用里带 `turn_id`。同一回合内重复调用同一张表单会返回错误结果，不挂第二张卡片；完全相同的无效调用重复发送也只会得到一条重复提示。用户下一条消息开启新回合，重复标记自动失效。所以如果用户说表单没加载，agent 在新回合重发不会被挡住。卡片资源同时声明了 `backgroundRetention`，使用注释功能或切换会话时宿主会保留已加载的页面，回来直接复用，不再重建加载页。
 
 ### 关于宿主的确认框
 
 真正“提交 = 新用户消息”只能走 `sendFollowUpMessage`。宿主对这个调用强制检查 user gesture；iframe 内的点击不被宿主记账，所以**每次提交都会弹出一次可编辑确认框**，插件无法跳过，也没有相关设置。这是用户消息语义的代价，不是插件缺陷。取消确认框不会丢失草稿。
 
-如果你更想要“无弹窗、但答案只是工具结果”的模式，见 tag [`v0.2.2-tool-result`](https://github.com/yulabu/askme_UI/tree/v0.2.2-tool-result)。当前 `main` 是用户消息模式 `v0.3.4-retained-card`。
+如果你更想要“无弹窗、但答案只是工具结果”的模式，见 tag [`v0.2.2-tool-result`](https://github.com/yulabu/askme_UI/tree/v0.2.2-tool-result)。当前 `main` 是用户消息模式 `v0.3.5-schema`。
 
 ## 安装
 
@@ -120,9 +121,9 @@ agent 输出本轮正文
 
 - **只做内联卡片**：ZCode 的 `ui.surfaces` 侧栏面板关闭了 `sendFollowUpMessage`、`updateModelContext`、`setWidgetState`，无法把答案作为用户消息发回主会话。
 - **异步轮次**：工具立即返回，agent 结束本轮；提交产生一条 user 消息并开启下一轮。
-- **同回合去重**：宿主在工具调用 `_meta` 里带 `turn_id`；同一回合内相同表单只正常返回一次，重复调用返回错误结果且不挂卡片。新回合自动重置；宿主未提供 `turn_id` 时不去重，避免误挡重发。
+- **同回合去重**：宿主在工具调用 `_meta` 里带 `turn_id`；同一回合内相同表单只正常返回一次，重复调用返回错误结果且不挂卡片；重复发送完全相同的无效参数也会被忽略。新回合自动重置；宿主未提供 `turn_id` 时不去重，避免误挡重发。
 - **页面保留**：卡片资源在 `resources/list` 和 `resources/read` 的 `_meta.ui` 里声明 `backgroundRetention: true`；注释功能或切换会话时宿主保留内联页面，回来直接复用，不再重建加载页。
-- **工具契约**：`askme_form` 接收 `{ title, description?, questions[] }`；问题类型为 `single` / `multi` / `text` / `textarea`；选择型 2–12 个选项；最多 30 题。
+- **工具契约**：`askme_form` 接收 `{ title, description?, questions[] }`；问题类型为 `single` / `multi` / `text` / `textarea`；`single` / `multi` 必须带 `options`（2–12 个选项），推荐项在选项里标 `recommended: true`；文本型用 `placeholder` 给提示；最多 30 题。
 - **答案格式**：每题一行 `n. 标题 → 答案`；多选用 `、`；其他写 `其他：...`；未答写 `（未回答）`；长文本缩进续行。
 - **限制**：单张表单最多 30 题；widget state 16 KiB；HTML 资源单次读取 8 MiB；follow-up prompt 64 KiB；卡片不发外部请求。
 - **安全**：卡片不使用 `innerHTML` 渲染用户/agent 文本；不使用 `eval` / wasm / 外部脚本；CSP 保持宿主默认。
@@ -134,7 +135,7 @@ agent 输出本轮正文
 cd /Users/yulabu/Code/askme_UI   # 仓库根
 npm install
 npm run build                    # 生成 askme/dist/server.mjs 和 askme/dist/ui/card.html
-npm test                         # MCP 协议测试（17 项）
+npm test                         # MCP 协议测试（18 项）
 npm run test:ui                  # 卡片 UI 测试（24 项，Playwright）
 ```
 
@@ -146,8 +147,9 @@ npm run test:ui                  # 卡片 UI 测试（24 项，Playwright）
 
 ## 版本与更新
 
-- 当前：`0.3.4`（用户消息模式，同回合重复表单拦截，页面保留，tag `v0.3.4-retained-card`）
-- 上一版：`0.3.3`（同回合重复表单拦截，tag `v0.3.3-dedupe`）
+- 当前：`0.3.5`（字段说明更明确，选项必填，重复无效调用拦截，tag `v0.3.5-schema`）
+- 上一版：`0.3.4`（页面保留，tag `v0.3.4-retained-card`）
+- 更早：`0.3.3`（同回合重复表单拦截，tag `v0.3.3-dedupe`）
 - 更早：`0.3.2`（纯 UI，tag `v0.3.2-ui-only`）
 - 更早：`0.3.1`（tag `v0.3.1-grilling`）
 - 更早：`0.3.0`（用户消息模式，tag `v0.3.0-message`）
@@ -165,6 +167,7 @@ npm run test:ui                  # 卡片 UI 测试（24 项，Playwright）
 - 宿主确认框每次提交都会出现；插件无法绕过。想要无弹窗请用 tag `v0.2.2-tool-result`。
 - 插件只做 UI，不决定问几题；问题数量由 grilling 原文和你的全局规则决定。
 - 同回合去重依赖宿主传入 `turn_id`；缺失时插件不去重，宁可偶尔重复，也不误挡用户反馈后的重发。
+- 模型偶尔会生成无效参数（比如单选漏写 `options`）；服务端会返回正确结构和修改提示，同一回合重复相同无效调用会被忽略。遇到时让 agent 按报错修正，或改用文字提问。
 - 页面保留依赖宿主支持 `backgroundRetention`；ZCode 4.0.0 支持。若仍闪加载页，记录会话日志再查。
 - 同一资源在**不同回合**多次调用时，旧卡片与新卡片的关系仍需实机观察；同回合重复调用已被拦截。
 - 无全局 AGENTS 时，显式请求或 `/grill-me` 稳定；泛化提问可能走内置。

@@ -63,7 +63,7 @@ const validForm = {
       id: "q3",
       title: "补充说明",
       type: "textarea",
-      suggestion: "可以写你的想法",
+      placeholder: "可以写你的想法",
       maxLength: 4000,
     },
   ],
@@ -92,6 +92,13 @@ test("tools/list exposes one model-visible inline tool with a valid schema", asy
   assert.deepEqual(tool.inputSchema.required, ["title", "questions"]);
   assert.equal(tool.inputSchema.properties.questions.minItems, 1);
   assert.equal(tool.inputSchema.properties.questions.maxItems, 30);
+
+  const questionProps = tool.inputSchema.properties.questions.items.properties;
+  assert.equal(questionProps.suggestion, undefined);
+  assert.match(questionProps.options.description, /Required for those types/i);
+  assert.match(questionProps.options.description, /recommended: true/);
+  assert.match(questionProps.placeholder.description, /Text types only/i);
+  assert.match(tool.description, /require options/i);
 });
 
 test("resources/list advertises the card as an MCP App HTML resource", async () => {
@@ -135,6 +142,7 @@ test("tools/call accepts a valid form and tells the model to end its turn", asyn
   assert.match(result.content[0].text, /new turn/i);
   assert.equal(result.structuredContent.form.title, validForm.title);
   assert.equal(result.structuredContent.form.questions.length, 3);
+  assert.equal(result.structuredContent.form.questions[2].placeholder, "可以写你的想法");
 });
 
 test("tools/call ignores an identical form repeated in the same turn", async () => {
@@ -262,6 +270,41 @@ test("tools/call rejects a choice question without options", async () => {
   });
   assert.equal(result.isError, true);
   assert.match(result.content[0].text, /options/i);
+  assert.match(result.content[0].text, /Put every choice in options/);
+  assert.match(result.content[0].text, /placeholder is only for text\/textarea/);
+});
+
+test("tools/call suppresses an identical invalid call repeated in the same turn", async () => {
+  const meta = { session_id: "sess_invalid", turn_id: "turn_invalid_same" };
+  const args = {
+    title: "Missing options",
+    questions: [{ id: "q1", title: "Pick one", type: "single", placeholder: "A" }],
+  };
+
+  const first = await client.callTool({ name: "askme_form", arguments: args, _meta: meta });
+  assert.equal(first.isError, true);
+  assert.match(first.content[0].text, /Invalid askme_form input/);
+  assert.match(first.content[0].text, /requires options/);
+
+  const second = await client.callTool({ name: "askme_form", arguments: args, _meta: meta });
+  assert.equal(second.isError, true);
+  assert.match(second.content[0].text, /重复的无效表单已忽略/);
+  assert.match(second.content[0].text, /requires options/);
+  assert.equal(second.structuredContent?.duplicate, true);
+
+  const fixed = {
+    title: "Missing options",
+    questions: [
+      {
+        id: "q1",
+        title: "Pick one",
+        type: "single",
+        options: [{ label: "A" }, { label: "B" }],
+      },
+    ],
+  };
+  const third = await client.callTool({ name: "askme_form", arguments: fixed, _meta: meta });
+  assert.notEqual(third.isError, true);
 });
 
 test("tools/call rejects an unknown question type", async () => {

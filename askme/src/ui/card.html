@@ -444,7 +444,7 @@
               id: "preview-text",
               title: "短文本示例",
               type: "text",
-              suggestion: "例如：可以",
+              placeholder: "例如：可以",
               maxLength: 500,
             },
             {
@@ -1177,7 +1177,7 @@
             type: isTextarea ? undefined : "text",
             rows: isTextarea ? 4 : undefined,
             maxlength: question.maxLength ?? (isTextarea ? 4000 : 500),
-            placeholder: question.placeholder || question.suggestion || "",
+            placeholder: question.placeholder || "",
             value: answer.value || "",
             disabled: locked,
           });

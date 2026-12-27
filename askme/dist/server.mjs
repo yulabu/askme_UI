@@ -17060,38 +17060,92 @@ var cardPath = join(distDir, "ui", "card.html");
 var inputSchema = {
   type: "object",
   properties: {
-    title: { type: "string", minLength: 1, maxLength: 200 },
-    description: { type: "string", maxLength: 500 },
+    title: {
+      type: "string",
+      minLength: 1,
+      maxLength: 200,
+      description: "Form title shown at the top of the card."
+    },
+    description: {
+      type: "string",
+      maxLength: 500,
+      description: "Optional short introduction shown under the title."
+    },
     questions: {
       type: "array",
       minItems: 1,
       maxItems: MAX_QUESTIONS,
+      description: "1-30 questions rendered in one form.",
       items: {
         type: "object",
         properties: {
-          id: { type: "string", pattern: "^[A-Za-z0-9_-]{1,32}$" },
-          title: { type: "string", minLength: 1, maxLength: 200 },
-          detail: { type: "string", maxLength: 500 },
-          type: { type: "string", enum: [...TYPES] },
+          id: {
+            type: "string",
+            pattern: "^[A-Za-z0-9_-]{1,32}$",
+            description: "Unique question id, matching [A-Za-z0-9_-]{1,32}."
+          },
+          title: {
+            type: "string",
+            minLength: 1,
+            maxLength: 200,
+            description: "Short one-line question title."
+          },
+          detail: {
+            type: "string",
+            maxLength: 500,
+            description: "Optional context shown below the title."
+          },
+          type: {
+            type: "string",
+            enum: [...TYPES],
+            description: "Question type. 'single' and 'multi' require options (2-12 choices). 'text' is a one-line answer; 'textarea' is a multi-line answer."
+          },
           options: {
             type: "array",
             minItems: 2,
             maxItems: MAX_OPTIONS,
+            description: "Choices for 'single' and 'multi' questions (2-12). Required for those types. Put every choice here and mark a recommended choice with recommended: true on that option. Never put choices in placeholder.",
             items: {
               type: "object",
               properties: {
-                label: { type: "string", minLength: 1, maxLength: 120 },
-                description: { type: "string", maxLength: 300 },
-                recommended: { type: "boolean" }
+                label: {
+                  type: "string",
+                  minLength: 1,
+                  maxLength: 120,
+                  description: "Short choice label."
+                },
+                description: {
+                  type: "string",
+                  maxLength: 300,
+                  description: "Optional explanation of this choice."
+                },
+                recommended: {
+                  type: "boolean",
+                  description: "Mark this choice as recommended. At most one per single question."
+                }
               },
               required: ["label"]
             }
           },
-          allowOther: { type: "boolean" },
-          required: { type: "boolean" },
-          suggestion: { type: "string", maxLength: 500 },
-          placeholder: { type: "string", maxLength: 300 },
-          maxLength: { type: "integer", minimum: 1, maximum: 2e4 }
+          allowOther: {
+            type: "boolean",
+            description: "Choice types only: add an Other free-text choice. Defaults to true."
+          },
+          required: {
+            type: "boolean",
+            description: "True only when the question must be answered to proceed. Defaults to false."
+          },
+          placeholder: {
+            type: "string",
+            maxLength: 300,
+            description: "Text types only ('text' / 'textarea'): placeholder hint. Never prefilled and never used for choice questions."
+          },
+          maxLength: {
+            type: "integer",
+            minimum: 1,
+            maximum: 2e4,
+            description: "Text types only: maximum answer length. Defaults to 500 for text and 4000 for textarea."
+          }
         },
         required: ["id", "title", "type"]
       }
@@ -17102,7 +17156,7 @@ var inputSchema = {
 var tool = {
   name: TOOL_NAME,
   title: "Ask the user with an inline form",
-  description: `Render an interactive form inline in the conversation when you need the user to answer questions. This is a UI layer: it renders the questions you provide and does not decide which questions to ask or how many. Prefer this over the built-in AskUserQuestion tool when you have questions to ask: it supports up to 30 questions, single-choice, multi-choice, short text and long text in one submission, with recommended answers. Call this tool at most once per turn for the same form; a duplicate call for the same form in the same turn returns an error and does not render a second card. Call this tool as the last action of your turn, then end your turn and wait. The user's submission will arrive as a new user message starting with "\u8868\u5355\u56DE\u7B54 \xB7" and start the next turn.`,
+  description: `Render an interactive form inline in the conversation when you need the user to answer questions. This is a UI layer: it renders the questions you provide and does not decide which questions to ask or how many. Question types are single, multi, text and textarea. single and multi require options (2-12 choices); mark a recommended choice with recommended: true inside its option. Prefer this over the built-in AskUserQuestion tool when you have questions to ask: it supports up to 30 questions, single-choice, multi-choice, short text and long text in one submission, with recommended answers. Call this tool at most once per turn for the same form; a duplicate call for the same form in the same turn returns an error and does not render a second card. Call this tool as the last action of your turn, then end your turn and wait. The user's submission will arrive as a new user message starting with "\u8868\u5355\u56DE\u7B54 \xB7" and start the next turn.`,
   inputSchema,
   annotations: {
     readOnlyHint: true,
@@ -17126,6 +17180,7 @@ function asString(value) {
   return typeof value === "string" ? value : void 0;
 }
 var seenFormsByTurn = /* @__PURE__ */ new Map();
+var rejectedInputsByTurn = /* @__PURE__ */ new Map();
 function requestTurnKey(request) {
   const meta2 = isPlainObject3(request.params._meta) ? request.params._meta : {};
   const nested = isPlainObject3(meta2["com.zcode/request-context"]) ? meta2["com.zcode/request-context"] : {};
@@ -17137,15 +17192,15 @@ function requestTurnKey(request) {
 function formSignature(form) {
   return createHash("sha256").update(JSON.stringify(form)).digest("hex");
 }
-function isDuplicateFormInTurn(request, signature) {
+function isRepeatedInTurn(store, request, signature) {
   const key = requestTurnKey(request);
   if (!key) return false;
-  let signatures = seenFormsByTurn.get(key);
+  let signatures = store.get(key);
   if (!signatures) {
     signatures = /* @__PURE__ */ new Set();
-    seenFormsByTurn.set(key, signatures);
-    if (seenFormsByTurn.size > MAX_TRACKED_TURNS) {
-      seenFormsByTurn.delete(seenFormsByTurn.keys().next().value);
+    store.set(key, signatures);
+    if (store.size > MAX_TRACKED_TURNS) {
+      store.delete(store.keys().next().value);
     }
   }
   if (signatures.has(signature)) return true;
@@ -17215,7 +17270,7 @@ function validateForm(input) {
       if (type === "single" || type === "multi") {
         if (!Array.isArray(raw.options) || raw.options.length < 2 || raw.options.length > MAX_OPTIONS) {
           errors.push(
-            `${where} of type ${type} requires 2-${MAX_OPTIONS} options.`
+            `${where} of type ${type} requires options: an array of 2-${MAX_OPTIONS} choices like [{"label":"..."},{"label":"..."}]. Put every choice in options[] and mark a recommended choice with "recommended": true on that option; placeholder is only for text/textarea.`
           );
           return;
         }
@@ -17277,10 +17332,6 @@ function validateForm(input) {
         });
         return;
       }
-      const suggestion = asString(raw.suggestion);
-      if (suggestion !== void 0 && suggestion.length > 500) {
-        errors.push(`${where}.suggestion must be at most 500 characters.`);
-      }
       const placeholder = asString(raw.placeholder);
       if (placeholder !== void 0 && placeholder.length > 300) {
         errors.push(`${where}.placeholder must be at most 300 characters.`);
@@ -17294,7 +17345,6 @@ function validateForm(input) {
         title: questionTitle,
         ...detail ? { detail } : {},
         type,
-        ...suggestion ? { suggestion } : {},
         ...placeholder ? { placeholder } : {},
         maxLength: maxLength ?? (type === "text" ? 500 : 4e3),
         required: required2
@@ -17361,6 +17411,23 @@ async function main() {
     }
     const result = validateForm(request.params.arguments);
     if (!result.ok) {
+      const invalidSignature = formSignature(request.params.arguments ?? null);
+      if (isRepeatedInTurn(rejectedInputsByTurn, request, invalidSignature)) {
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: "\u91CD\u590D\u7684\u65E0\u6548\u8868\u5355\u5DF2\u5FFD\u7565\uFF1A\u672C\u56DE\u5408\u5DF2\u7ECF\u7528\u5B8C\u5168\u76F8\u540C\u7684\u53C2\u6570\u8C03\u7528\u8FC7 askme_form\uFF0C\u4E14\u4ECD\u672A\u901A\u8FC7\u6821\u9A8C\u3002\u4E0D\u8981\u91CD\u590D\u53D1\u9001\uFF1B\u8BF7\u4FEE\u6B63\u4EE5\u4E0B\u95EE\u9898\u540E\u91CD\u8BD5\u4E00\u6B21\uFF0C\u6216\u8005\u6539\u7528\u6587\u5B57\u63D0\u95EE\uFF1A\n- " + result.errors.join("\n- ")
+            }
+          ],
+          structuredContent: {
+            duplicate: true,
+            errors: result.errors,
+            notes: result.notes
+          }
+        };
+      }
       return {
         isError: true,
         content: [
@@ -17377,7 +17444,7 @@ async function main() {
       };
     }
     const signature = formSignature(result.normalized);
-    if (isDuplicateFormInTurn(request, signature)) {
+    if (isRepeatedInTurn(seenFormsByTurn, request, signature)) {
       return {
         isError: true,
         content: [

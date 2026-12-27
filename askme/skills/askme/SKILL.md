@@ -21,12 +21,12 @@ When `askme_form` is available, use it for every clarification round instead of 
 - Call `askme_form` as the **last action** of your turn, then end your turn. Do not answer your own questions or guess the user's answers.
 - Call `askme_form` at most once per turn for the same form. Repeating the same form in the same turn returns an error and does not render a second card. If the user reports that the form did not load, wait for their next message (a new turn) and call again with the same questions; do not fall back to plain text unless it fails a second time.
 - Types:
-  - `single`: one choice; 2-12 options.
-  - `multi`: several choices; 2-12 options.
-  - `text`: one-line answer.
-  - `textarea`: multi-line answer.
+  - `single`: one choice; `options` is required (2-12 choices).
+  - `multi`: several choices; `options` is required (2-12 choices).
+  - `text`: one-line answer; optional `placeholder` hint.
+  - `textarea`: multi-line answer; optional `placeholder` hint.
 - Set `allowOther: true` (the default) unless the option set is exhaustive and closed.
-- Mark recommendations with `recommended: true`. At most one recommended option on a `single` question; any number on a `multi` question. For `text` / `textarea`, use `suggestion` as a placeholder; never prefill an answer.
+- Mark recommendations with `recommended: true` inside the chosen option. At most one recommended option on a `single` question; any number on a `multi` question. Never put choices or recommended labels in `placeholder`; for `text` / `textarea`, `placeholder` is only a hint and never prefills an answer.
 - Set `required: true` only for questions that truly block progress. The user may still submit a partial form; unanswered questions are marked `（未回答）`.
 - Keep `title` short and one-line; put context in `detail`. Question `id` values must be unique and match `[A-Za-z0-9_-]{1,32}`.
 - Do not repeat the full question text in your prose; the form already shows it.
@@ -66,7 +66,7 @@ When `askme_form` is available, use it for every clarification round instead of 
       "id": "notes",
       "title": "补充说明",
       "type": "textarea",
-      "suggestion": "可以写你的想法",
+      "placeholder": "可以写你的想法",
       "maxLength": 4000
     }
   ]
@@ -83,6 +83,6 @@ When `askme_form` is available, use it for every clarification round instead of 
 
 ## Failure handling
 
-- If `askme_form` returns `isError: true`, fix the schema and retry. Do not invent a form.
+- If `askme_form` returns `isError: true`, read the validation message, fix that exact field and retry once. Do not resend the identical call and do not invent a form.
 - If the user reports that the form did not render, call `askme_form` again with the same questions in the next turn. The new turn resets duplicate suppression. Use plain text only if the form fails again.
 - If submission fails because the session is busy, read-only, or the user cancelled the host confirmation, the card stays editable and shows the error; ask the user to retry.

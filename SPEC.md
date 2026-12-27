@@ -1,6 +1,6 @@
 # askme — 内联交互表单提问插件
 
-状态：Implemented v0.3.4（纯 UI 层，用户消息模式，同回合重复表单拦截，页面保留）
+状态：Implemented v0.3.5（纯 UI 层，用户消息模式，同回合重复表单拦截，页面保留，字段说明更明确）
 版本：0.1
 日期：2026-11-24
 
@@ -93,6 +93,7 @@ ZCode 内置的 `AskUserQuestion` 是宿主驱动的单次提问 UI，无法承�
 50. As the ZCode user, I want versioned installs and updates, so that I can tell which build is running.
 51. As the ZCode user, I want identical form calls within one turn to be suppressed, so that I never see two copies of the same questions, while a new turn after my feedback can still show the form again.
 52. As the ZCode user, I want an already loaded form to survive the comment feature and view switches without flashing back to a loading page, so that my draft stays usable.
+53. As the ZCode user, I want a single-choice question without options or an identical invalid call repeated in the same turn to be rejected with a clear fix hint, so that the agent can correct the form instead of looping.
 
 ## Implementation Decisions
 
@@ -109,7 +110,7 @@ ZCode 内置的 `AskUserQuestion` 是宿主驱动的单次提问 UI，无法承�
 - 工具对模型可见（`visibility: ["model"]`）；不需要 app-only 工具。
 - 卡片资源在 `resources/list` 和 `resources/read` 的 `_meta.ui` 中声明 `backgroundRetention: true`；宿主在注释功能或切换会话时保留已加载页面，回来直接复用，不重建加载页。
 - HTML 资源 MIME 为 `text/html;profile=mcp-app`，必须以 `text` 返回，不能是 blob；单次读取总量不超过宿主 8 MiB 限制。
-- 卡片优先从 `window.zcode.toolInput` 读取表单 schema；若该通知晚到或缺失，回退到 `toolOutput.form`（服务端返回的 `structuredContent`）；答案不经过 server 中继。server 只在内存里保留当前回合已展示的表单签名用于去重，不保存答案，不跨回合持久化。
+- 卡片优先从 `window.zcode.toolInput` 读取表单 schema；若该通知晚到或缺失，回退到 `toolOutput.form`（服务端返回的 `structuredContent`）；答案不经过 server 中继。server 只在内存里保留当前回合已展示的表单签名和已拒绝的无效调用签名用于去重，不保存答案，不跨回合持久化。
 
 ### Async Turn Model
 
@@ -119,7 +120,7 @@ ZCode 内置的 `AskUserQuestion` 是宿主驱动的单次提问 UI，无法承�
 - 0.2.2 的无弹窗工具结果模式保留在 tag `v0.2.2-tool-result`；它不是用户消息，agent 在同一轮继续。
 - 不存在「工具阻塞等待 HTML 提交」的可行机制；0.2.0 的 `askme_form` 自阻塞会让卡片停在「正在加载插件界面」，已放弃。
 - 同一时刻只允许一个 pending follow-up；卡片必须在提交期间禁用按钮并处理「已有 pending」错误。
-- 宿主在工具调用 `_meta` 中带 `turn_id`；同一回合内相同表单只正常返回一次，重复调用返回 `isError` 且不挂卡片。新回合重置；`turn_id` 缺失时不去重，避免误挡用户反馈后的重发。
+- 宿主在工具调用 `_meta` 中带 `turn_id`；同一回合内相同表单只正常返回一次，重复调用返回 `isError` 且不挂卡片；完全相同的无效调用重复发送也只返回一次详细校验错误。新回合重置；`turn_id` 缺失时不去重，避免误挡用户反馈后的重发。
 - widget state 保存会触发宿主通知；卡片只在表单变化/取消时重渲染，避免打字时输入框被替换、焦点丢失（0.2.2）。
 
 ### Tool Contract
@@ -141,8 +142,7 @@ type Question = {
   options?: Option[]               // single/multi 必填，2..12 项
   allowOther?: boolean             // 选择型默认 true
   required?: boolean               // 默认 false
-  suggestion?: string              // 仅 text/textarea，占位提示，<= 500
-  placeholder?: string             // <= 300
+  placeholder?: string             // 仅 text/textarea，占位提示，<= 300
   maxLength?: number               // 1..20000；默认 text 500，textarea 4000
 }
 
@@ -158,7 +158,8 @@ type Option = {
 - 超过 30 题直接返回错误，提示 agent 拆成多张表单。
 - `single` 最多一个 `recommended`；多个时服务端归一到第一个，并在结果中提示。
 - `multi` 允许任意数量 `recommended`。
-- 选择型没有有效选项、选项 label 重复、id 重复、类型非法时返回可读错误，不渲染卡片。
+- 选择型没有有效选项、选项 label 重复、id 重复、类型非法时返回可读错误，不渲染卡片；缺选项时报错直接给出 `options` 的正确形状，并说明 `placeholder` 只用于文本题。
+- 同一 `turn_id` 内完全相同的无效调用只返回一次详细校验错误，后续返回重复无效提示；修正后的调用仍可成功。
 - 保留 id（`__proto__`、`constructor`、`prototype`）和保留选项 label（`__other__`）直接拒绝，避免对象键污染和哨兵值冲突。
 - 同一 `turn_id` 内重复提交完全相同的表单时，第二次返回 `isError`，消息提示不要重复这张表单；不返回 `structuredContent.form`，宿主不会挂第二张卡片。
 - 未知字段忽略；缺失可选字段按默认值处理。
@@ -230,7 +231,7 @@ type Option = {
 
 - 卡片未渲染或用户反馈看不到表单时，agent 依据工具结果中的文本摘要改用纯文本重新提问。
 - 提交失败（会话忙、只读、断开、用户取消确认框）时，卡片保持可编辑并展示具体错误；用户可重试。
-- 工具参数校验失败时，不渲染卡片，返回结构化错误信息，agent 修正 schema 后重试。
+- 工具参数校验失败时，不渲染卡片，返回结构化错误信息，agent 修正 schema 后重试；同一回合完全相同的无效调用只详细报错一次。
 - 插件未启用时，`/grill-me` 维持现有纯文本行为。
 
 ### Packaging & Install
@@ -262,14 +263,14 @@ type Option = {
 ### Server Tests
 
 - `initialize` 返回 tools/resources 能力，协议版本可协商。
-- `tools/list` 只暴露 `askme_form`，描述包含「UI layer」「does not decide」「up to 30」「at most once per turn」，且不包含整批/4-5/别缩等提问策略；`_meta.ui.resourceUri` 正确。
+- `tools/list` 只暴露 `askme_form`，描述包含「UI layer」「does not decide」「up to 30」「at most once per turn」，且不包含整批/4-5/别缩等提问策略；schema 写明选项必填、推荐标记和 placeholder 用途，不暴露 `suggestion` 字段；`_meta.ui.resourceUri` 正确。
 - `resources/list` 包含卡片资源，MIME 为 `text/html;profile=mcp-app`。
 - `resources/read` 返回 HTML 文本（非 blob），大小在限制内，内容包含卡片脚本。
 - 卡片资源在 `resources/list` 和 `resources/read` 的 `_meta.ui.backgroundRetention` 为 `true`。
 - `tools/call` 合法 schema 返回成功结果、内联渲染元数据及 `structuredContent.form`。
 - 同一 `turn_id` 内重复相同表单返回 `isError` 且不含 `structuredContent.form`；不同表单、不同 `turn_id`、无 `turn_id` 均放行；嵌套 `com.zcode/request-context` 也能读到 `turn_id`。
 - 工具带 `readOnlyHint: true` 注解（不修改工作区），不影响交互语义。
-- `tools/call` 非法 schema（>30 题、重复 id、保留 id、保留 label、选择型缺选项、非法类型）返回可读错误和结构化错误数据，且不渲染卡片。
+- `tools/call` 非法 schema（>30 题、重复 id、保留 id、保留 label、选择型缺选项、非法类型）返回可读错误和结构化错误数据，且不渲染卡片；同一回合重复相同无效调用被抑制，修正后可成功。
 - 未知方法/工具返回标准 JSON-RPC 错误。
 - 卡片资源不包含外部 URL、`eval` 或 `new Function`。
 
@@ -362,6 +363,6 @@ type Option = {
 - [x] 本地 marketplace 与安装步骤实测
 - [x] 实机内联渲染（0.1.0 截图验证）
 - [ ] 实机提交与 `/grill-me` 验收
-- [x] server 协议测试（17/17）
+- [x] server 协议测试（18/18）
 - [x] 卡片 UI 测试（24/24）
 - [x] ZCode Helper 启动验证

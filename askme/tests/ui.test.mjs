@@ -39,7 +39,7 @@ const sampleForm = {
       id: "q3",
       title: "补充说明",
       type: "textarea",
-      suggestion: "可以写你的想法",
+      placeholder: "可以写你的想法",
       maxLength: 4000,
     },
   ],

@@ -3,6 +3,18 @@
 All notable changes to this project are recorded here. Versions follow the plugin
 manifest version in `askme/.zcode-plugin/plugin.json`.
 
+## 0.3.5 — 2026-12-27 — clearer tool schema, options required for choices
+
+- The tool schema now documents every field and states that `single` and `multi`
+  require `options` (2-12 choices), with `recommended: true` placed inside the
+  chosen option. The redundant `suggestion` field was removed; text hints use
+  `placeholder`.
+- Validation errors for missing options now show the expected `options` shape and
+  explain that `placeholder` is only for text questions. Repeating the exact
+  same invalid call within one turn returns a duplicate-invalid error instead of
+  repeating the full detail; a corrected call still succeeds.
+- Server tests: 18 (schema fields and duplicate-invalid guard); UI tests: 24.
+
 ## 0.3.4 — 2026-12-02 — retained inline card
 
 - The card resource now sets `_meta.ui.backgroundRetention: true` on both
